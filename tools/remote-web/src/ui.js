@@ -268,7 +268,7 @@ export function confirmDialog({ title, body, confirmLabel, danger = false, onCon
       title,
       body: typeof body === "string" ? h("p", { class: "zt-dialog-text", text: body }) : body,
       actions: [
-        { label: t("cancel"), onClick: () => false },
+        { label: t("cancel") },
         {
           label: confirmLabel ?? t("web_confirm"),
           primary: !danger,

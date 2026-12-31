@@ -621,7 +621,7 @@ function scopeDialog(entry, envs, targets, install, reload) {
     title: t("plugin_install_to"),
     body,
     actions: [
-      { label: t("cancel"), onClick: () => false },
+      { label: t("cancel") },
       {
         label: t(isReal ? "save" : "install"), primary: true,
         onClick: async () => {

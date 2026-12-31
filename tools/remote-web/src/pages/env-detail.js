@@ -377,7 +377,7 @@ async function editDialog(env) {
       return h("div", { class: "zt-dialog-body" }, field({ label: t("environment_name") }, input));
     },
     actions: [
-      { label: t("cancel"), onClick: () => false },
+      { label: t("cancel") },
       {
         label: t("save"), primary: true,
         onClick: async () => {
@@ -484,7 +484,7 @@ async function profileDialog(env) {
           onClick: () => { selected = p.id; },
         }))),
       actions: [
-        { label: t("cancel"), onClick: () => false },
+        { label: t("cancel") },
         {
           label: t("save"), primary: true,
           onClick: async () => {

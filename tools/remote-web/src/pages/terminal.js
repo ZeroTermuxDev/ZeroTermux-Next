@@ -398,7 +398,7 @@ async function openAiPanel(sessionKey, { onClose } = {}) {
               }
             },
           }))),
-        actions: [{ label: t("cancel"), onClick: () => false }],
+        actions: [{ label: t("cancel") }],
       });
     });
   }
@@ -615,7 +615,7 @@ async function openTerminalMenu(params, session, aiReady) {
         trailing: item.checked != null ? (item.checked ? appIcon("ic_check", "zt-icon is-small") : null) : null,
         onClick: () => { item.onClick?.(); },
       }))),
-    actions: [{ label: t("close"), onClick: () => false }],
+    actions: [{ label: t("close") }],
   });
 }
 
