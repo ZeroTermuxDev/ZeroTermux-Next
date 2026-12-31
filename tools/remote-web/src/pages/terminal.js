@@ -21,7 +21,7 @@ import { setTopbarTitle, setTopbarActions, renderShell } from "../shell.js";
 import { appearance, onAppearanceChange } from "../theme.js";
 import { resolveColors, xtermTheme } from "../term-theme.js";
 import { onPageLeave } from "../lifecycle.js";
-import { mountPage, sshEndpoint, loggedFallback } from "./common.js";
+import { mountPage, errorView, sshEndpoint, loggedFallback } from "./common.js";
 
 const backend = () => store.backend;
 const WIDE = () => window.matchMedia("(min-width: 840px)").matches;
@@ -485,6 +485,10 @@ function terminalPage(params) {
   const updateActions = terminalActions(params, fitButton);
   return mountPage(async () => {
     const b = backend();
+    // Direct links bypass the list. A read-only grant cannot open a terminal socket.
+    if (!can(b, "sessions", "operate")) {
+      return errorView({ kind: "permission_denied", message: t("err_permission_denied") });
+    }
     const sessions = await b.listSessions();
     const session = sessions.find((s) => s.key === sessionKey);
     if (!session) {

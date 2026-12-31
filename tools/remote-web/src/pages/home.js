@@ -65,7 +65,7 @@ function render(params = {}) {
       can(backend(), "environments") ? backend().listEnvironments() : Promise.resolve([]),
       can(backend(), "sessions") ? backend().listSessions() : Promise.resolve([]),
       can(backend(), "ssh") ? backend().listSshHosts().catch(loggedFallback([])) : Promise.resolve([]),
-      backend().readSettings?.().catch(loggedFallback(null)) ?? Promise.resolve(null),
+      supports(backend(), "settings/read") ? backend().readSettings().catch(loggedFallback(null)) : null,
       can(backend(), "environments")
         ? backend().environmentCatalog?.().catch(loggedFallback(null)) ?? Promise.resolve(null)
         : Promise.resolve(null),
@@ -200,7 +200,7 @@ function homeView({ envs, sessions, hosts, settings, catalog }) {
 
   // Continue row: back to the most recently used local session.
   const latest = latestSession(sessions);
-  if (latest && !selecting) {
+  if (latest && !selecting && can(backend(), "sessions", "operate")) {
     const env = envs.find((e) => e.id === latest.environmentId);
     if (env) {
       const row = h("div", { class: "zt-continue", role: "button", tabindex: 0 },
