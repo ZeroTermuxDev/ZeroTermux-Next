@@ -588,9 +588,8 @@ async function openTerminalMenu(params, session, aiReady) {
   items.push({
     label: t("close_session"), iconName: "ic_close", danger: true,
     onClick: async () => {
-      const number = t("session_number", session.number);
       const confirmed = await confirmDialog({
-        title: t("close_session_confirm", number),
+        title: t("close_session_confirm", session.number),
         body: session.runningProgram ? t("close_session_running", session.runningProgram) : null,
         confirmLabel: t("close_session"),
         danger: true,

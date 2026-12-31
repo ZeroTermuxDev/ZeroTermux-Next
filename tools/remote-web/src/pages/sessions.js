@@ -8,7 +8,8 @@ import {
   h, appIcon, centeredList, groupHeading, textButton, confirmDialog, toast,
 } from "../ui.js";
 import { t, tp, relativeTime, facts } from "../i18n.js";
-import { store } from "../store.js";
+import { invalidate, store } from "../store.js";
+import { onPageLeave } from "../lifecycle.js";
 import { can, supports } from "../backend.js";
 import { navigate } from "../router.js";
 import { setTopbarTitle, setTopbarActions, renderShell } from "../shell.js";
@@ -20,27 +21,22 @@ import {
 const backend = () => store.backend;
 
 let selection = null; // Set<"env:key"|"ssh:key"> | null
-let unsubscribe = null;
+let closingSelection = false;
 
 function selKey(s) {
   return `${s.kind === "ssh" ? "ssh" : "env"}:${s.key}`;
 }
 
 function toggle(key) {
-  if (!selection) selection = new Set();
+  selection = new Set(selection);
   if (selection.has(key)) selection.delete(key); else selection.add(key);
   if (selection.size === 0) selection = null;
-  render();
-}
-
-function wire() {
-  unsubscribe?.();
-  unsubscribe = null;
+  invalidate("sessions");
 }
 
 export function sessionsPage() {
+  onPageLeave(() => { selection = null; });
   return mountPage(async () => {
-    wire();
     const b = backend();
     const [sessions, envs, hosts] = await Promise.all([
       can(b, "sessions") ? b.listSessions() : Promise.resolve([]),
@@ -77,6 +73,11 @@ export function sessionsPage() {
 
 function view({ local, sshSessions, aiKeys, envById, hostById }) {
   const now = Date.now();
+  if (selection) {
+    const live = new Set([...local, ...sshSessions].map(selKey));
+    for (const key of selection) if (!live.has(key)) selection.delete(key);
+    if (!selection.size) selection = null;
+  }
   const selecting = selection != null;
 
   if (local.length === 0 && sshSessions.length === 0) {
@@ -172,7 +173,7 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
   if (selecting) {
     const count = selection.size;
     setTopbarTitle(tp("selection_count", count, count));
-    setTopbarActions(textButton(t("exit_selection"), () => { selection = null; render(); }, { tone: "muted" }));
+    setTopbarActions(textButton(t("exit_selection"), () => { selection = null; invalidate("sessions"); }, { tone: "muted" }));
   } else {
     setTopbarTitle(null);
     setTopbarActions(null);
@@ -200,18 +201,34 @@ function canClose() {
 }
 
 function bindRow(row, key, selected, onOpen) {
-  if (selected === null) {
-    row.addEventListener("click", onOpen);
-    if (canClose()) {
-      row.addEventListener("contextmenu", (e) => { e.preventDefault(); toggle(key); });
-      let timer = null;
-      row.addEventListener("pointerdown", () => { timer = setTimeout(() => toggle(key), 550); });
-      ["pointerup", "pointerleave", "pointercancel"].forEach((ev) =>
-        row.addEventListener(ev, () => clearTimeout(timer)));
-    }
-  } else {
+  if (selected !== null) {
     row.addEventListener("click", () => toggle(key));
+    return;
   }
+  let consumed = false;
+  row.addEventListener("click", () => { if (!consumed) onOpen(); });
+  if (!canClose()) return;
+
+  // A touch can fire both the long-press timer and contextmenu, then a click.
+  let timer;
+  const cancel = () => clearTimeout(timer);
+  const select = () => {
+    cancel();
+    if (consumed || !row.isConnected) return;
+    consumed = true;
+    toggle(key);
+  };
+  row.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".zt-row-close")) return;
+    e.preventDefault();
+    select();
+  });
+  row.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest(".zt-row-close")) return;
+    cancel();
+    timer = setTimeout(select, 550);
+  });
+  for (const event of ["pointerup", "pointerleave", "pointercancel"]) row.addEventListener(event, cancel);
 }
 
 function closeButton(s) {
@@ -227,14 +244,17 @@ function closeButton(s) {
   return btn;
 }
 
+async function aiIsActive(s) {
+  if (s.kind !== "environment" || !supports(backend(), "ai/chat")) return false;
+  const chat = await backend().aiChatHistory(s.key).catch(loggedFallback(null));
+  return chat?.status === "awaiting" || chat?.status === "thinking" || chat?.status === "compacting";
+}
+
 async function requestClose(s) {
   const running = s.runningProgram;
-  const aiActive = supports(backend(), "ai/chat") && s.kind === "environment"
-    ? await backend().aiChatHistory(s.key).then((c) => c?.status === "awaiting" || c?.status === "thinking").catch(() => false)
-    : false;
-  const number = t("session_number", s.number);
+  const aiActive = await aiIsActive(s);
   const confirmed = await confirmDialog({
-    title: t("close_session_confirm", number),
+    title: t("close_session_confirm", s.number),
     body: aiActive ? t("ai_close_session_body") : running ? t("close_session_running", running) : null,
     confirmLabel: t("close_session"),
     danger: true,
@@ -242,7 +262,7 @@ async function requestClose(s) {
   if (!confirmed) return;
   try {
     await backend().closeSession(s.key);
-    render();
+    invalidate("sessions");
   } catch (error) {
     toast(error?.message || t("err_generic"), { error: true });
   }
@@ -258,16 +278,33 @@ function batchBar() {
 }
 
 async function closeSelected() {
-  const keys = [...selection];
-  selection = null;
+  if (closingSelection || !selection?.size || !canClose()) return;
+  const batch = selection;
+  closingSelection = true;
   try {
-    for (const key of keys) {
-      await backend().closeSession(key.slice(key.indexOf(":") + 1));
+    // A program may have started or a selected session may have ended since the last push.
+    const targets = (await backend().listSessions()).filter((s) => batch.has(selKey(s)));
+    const unchanged = () => selection === batch && batch.size === targets.length;
+    if (!unchanged()) return;
+    const running = await Promise.all(targets.map((s) => s.runningProgram || aiIsActive(s)));
+    const busy = running.filter(Boolean).length;
+    if (!unchanged()) return;
+    if (busy) {
+      const confirmed = await confirmDialog({
+        title: tp("close_sessions_confirm", targets.length, targets.length),
+        body: tp("close_sessions_busy", busy, busy),
+        confirmLabel: t("close"),
+        danger: true,
+      });
+      if (!confirmed || !unchanged()) return;
     }
-    render();
+    selection = null;
+    for (const session of targets) await backend().closeSession(session.key);
   } catch (error) {
     toast(error?.message || t("err_generic"), { error: true });
-    render();
+  } finally {
+    closingSelection = false;
+    invalidate("sessions");
   }
 }
 
