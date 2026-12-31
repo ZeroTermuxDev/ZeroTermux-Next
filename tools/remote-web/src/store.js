@@ -39,8 +39,14 @@ export function invalidate(...domains) {
   }
 }
 
-export function wirePush(backend) {
-  return backend.subscribeDomains((domains) => invalidate(domains));
+// /api/events requires a paired cookie. A rejected EventSource won't revive when
+// pairing finishes. A focus check and the pairing form can finish together.
+export function markPaired(browser = null) {
+  if (browser) store.browser = browser;
+  if (store.paired) return false;
+  store.paired = true;
+  store.backend.subscribeDomains(invalidate);
+  return true;
 }
 
 export function initClock() {

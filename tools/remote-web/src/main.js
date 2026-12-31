@@ -8,7 +8,7 @@ import "../styles/app.css";
 
 import { initI18n, t } from "./i18n.js";
 import { initTheme } from "./theme.js";
-import { initClock, store, wirePush } from "./store.js";
+import { initClock, markPaired, store } from "./store.js";
 import { initBackend } from "./backend.js";
 import { register, start, navigate } from "./router.js";
 import { renderShell } from "./shell.js";
@@ -177,15 +177,12 @@ async function boot() {
   initClock();
   const { backend, paired, browser } = await initBackend();
   store.backend = backend;
-  store.paired = paired;
-  store.browser = browser ?? null;
-  wirePush(backend);
+  if (paired) markPaired(browser);
   // Pairing can also complete in another tab; re-check on focus.
   window.addEventListener("focus", async () => {
     try {
-      if (!store.paired && (await backend.pairingState())) {
-        store.paired = true;
-        location.hash = "#/environments";
+      if (!store.paired && (await backend.pairingState()) && markPaired()) {
+        navigate("/environments", { replace: true });
       }
     } catch (_) { /* ignore */ }
   });
