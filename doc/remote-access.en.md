@@ -88,7 +88,8 @@ Once `/api/terminal/{sessionId}` upgrades to WebSocket:
   - `{"type":"end","reason":"session_ended"|"overflowed"}`: the output stream ended. `overflowed` means this client consumed too slowly and was dropped from the buffer; other clients are unaffected.
 - **Client → server, text frames (JSON)**:
   - `{"type":"input","data":"<base64>"}`: bytes written to the program.
-  - `{"type":"resize","columns":<n>,"rows":<n>}`: terminal size in character cells (pixel sizes do not apply on the web). Currently recorded only; the size-negotiation policy is decided separately.
+  - `{"type":"resize","columns":<n>,"rows":<n>}` reports the browser grid. Both values must be integers between 1 and 1000 inclusive. Invalid reports leave the last valid size intact. The page retains its grid while minimized or when the measurement exceeds the limit or reaches xterm's floor of two columns or one row.
+  - While the phone displays this session, its grid and pixel dimensions take precedence. Once it leaves, the session follows the last valid grid of a sole connected web terminal. With multiple connected web terminals the current size stays fixed until only one remains. When the phone returns or the last browser disconnects, restore the latest phone size, falling back to the initial size if the phone has never measured the session.
 - **Client → server, close frame**: detaches the observer; the server emits its end semantics once buffered output drains.
 
 All writes go through the session's single ordered write path, interleaving safely with input from the app UI and AI.

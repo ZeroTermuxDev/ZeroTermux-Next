@@ -40,10 +40,12 @@ class SessionFanoutTest {
             written += bytes
         }
 
-        override fun resize(size: TerminalSize) {
+        override val viewports = TerminalViewports { size ->
             resizes += size
             fanout.resize(size)
         }
+
+        override fun resize(size: TerminalSize) = viewports.measured(size)
 
         override fun close() {
             outputChannel.close()
@@ -369,11 +371,139 @@ class SessionFanoutTest {
             val own = TerminalSize(columns = 90, rows = 30)
             observer.resize(own)
             assertEquals(own, observer.reportedSize.value)
-            // The session keeps running at the surface's size; negotiation is a later call.
+            // Readers without an active web viewport cannot change the session.
             assertEquals(size, observer.sessionSize.value)
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun singleBrowserFollowsItsLatestSizeOnlyWhileThePhoneIsAway() {
+        val transport = FakeObservable()
+        val phone = TerminalSize(40, 26, 720, 936)
+        val web = TerminalSize(120, 42)
+        val screen = transport.viewports.showLocal()
+        transport.resize(phone)
+        val tab = transport.attachObserver()
+        tab.registerBrowser()
+        tab.resize(TerminalSize(92, 38))
+        tab.resize(web)
+        assertEquals(phone, tab.sessionSize.value)
+        screen.close()
+        assertEquals(web, tab.sessionSize.value)
+        tab.resize(web)
+        val narrower = TerminalSize(79, 52)
+        tab.resize(narrower)
+        transport.viewports.showLocal().use { assertEquals(phone, tab.sessionSize.value) }
+        assertEquals(narrower, tab.sessionSize.value)
+        tab.close()
+        tab.resize(web)
+        assertEquals(listOf(phone, web, narrower, phone, narrower, phone), transport.resizes)
+    }
+
+    @Test
+    fun multipleBrowsersFreezeTheGridUntilOnlyOneRemains() {
+        val transport = FakeObservable()
+        val phone = TerminalSize(40, 26, 720, 936)
+        val first = transport.attachObserver()
+        val second = transport.attachObserver()
+        val wide = TerminalSize(150, 44)
+        val narrow = TerminalSize(45, 80)
+        transport.resize(phone)
+        first.registerBrowser()
+        first.resize(wide)
+        second.registerBrowser()
+        first.resize(TerminalSize(100, 42))
+        second.resize(narrow)
+        assertEquals(wide, second.sessionSize.value)
+        val third = transport.attachObserver()
+        third.registerBrowser()
+        first.close()
+        assertEquals(wide, second.sessionSize.value)
+        third.close()
+        assertEquals(narrow, second.sessionSize.value)
+        second.close()
+        assertEquals(listOf(phone, wide, narrow, phone), transport.resizes)
+    }
+
+    @Test
+    fun overlappingScreensAndDelayedMeasurementsDoNotStealTheWindow() {
+        val transport = FakeObservable()
+        val first = transport.viewports.showLocal()
+        val next = transport.viewports.showLocal()
+        val phone = TerminalSize(40, 30)
+        val rotated = TerminalSize(75, 12)
+        val web = TerminalSize(120, 45)
+        val tab = transport.attachObserver()
+        tab.registerBrowser()
+        transport.resize(phone)
+        first.close()
+        first.close()
+        tab.resize(web)
+        assertEquals(phone, tab.sessionSize.value)
+        next.close()
+        transport.resize(rotated)
+        assertEquals(web, tab.sessionSize.value)
+        transport.viewports.showLocal().use { assertEquals(rotated, tab.sessionSize.value) }
+        assertEquals(web, tab.sessionSize.value)
+    }
+
+    @Test
+    fun passiveReadersAndOtherSessionsNeverCountAsBrowsers() {
+        val left = FakeObservable()
+        val right = FakeObservable()
+        val tab = left.attachObserver()
+        val reader = left.attachObserver()
+        val web = TerminalSize(160, 48)
+        right.viewports.showLocal().use {
+            tab.registerBrowser()
+            tab.resize(web)
+            reader.resize(TerminalSize(5, 5))
+            assertEquals(web, tab.sessionSize.value)
+            assertTrue(right.resizes.isEmpty())
+            tab.resize(TerminalSize(80, 32))
+            assertEquals(TerminalSize(80, 32), reader.sessionSize.value)
+        }
+    }
+
+    @Test
+    fun reportsDuringReplayApplyOnRegistrationAndCannotReviveAClosedTab() {
+        val transport = FakeObservable()
+        val phone = TerminalSize(40, 28, 720, 1008)
+        val web = TerminalSize(118, 45)
+        transport.resize(phone)
+        val tab = transport.attachObserver()
+        tab.resize(web)
+        assertEquals(phone, tab.sessionSize.value)
+        tab.registerBrowser()
+        tab.registerBrowser()
+        assertEquals(web, tab.sessionSize.value)
+        tab.close()
+        tab.registerBrowser()
+        tab.resize(web)
+        assertEquals(listOf(phone, web, phone), transport.resizes)
+    }
+
+    @Test
+    fun leavingThePhoneWithTwoTabsDoesNotPickOneArbitrarily() {
+        val transport = FakeObservable()
+        val first = transport.attachObserver()
+        val second = transport.attachObserver()
+        val phone = TerminalSize(44, 34, 704, 1200)
+        val wide = TerminalSize(120, 36)
+        transport.viewports.showLocal().use {
+            transport.resize(phone)
+            first.registerBrowser()
+            second.registerBrowser()
+            first.resize(wide)
+            second.resize(TerminalSize(56, 48))
+        }
+        assertEquals(phone, first.sessionSize.value)
+        second.close()
+        assertEquals(wide, first.sessionSize.value)
+        first.close()
+        assertEquals(phone, second.sessionSize.value)
     }
 
     @Test(timeout = 15_000)

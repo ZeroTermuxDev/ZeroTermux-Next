@@ -59,18 +59,18 @@ internal class SessionObserver internal constructor(
     /** Program output after the snapshot point, in order; completes on end, overflow or detach. */
     val output: Flow<ByteArray> = channel.receiveAsFlow()
         .onEach { fanout.noteConsumed(this@SessionObserver, it.size) }
-        .onCompletion { fanout.detach(this@SessionObserver) }
+        .onCompletion { this@SessionObserver.close() }
 
     /** Null while running; the exit status once the program has ended. */
     val exitStatus: StateFlow<Int?> = fanout.transport.exitStatus
 
-    /** The size the session currently runs at — today the app surface's report. */
+    /** The effective size of the session, including changes made by other clients. */
     val sessionSize: StateFlow<TerminalSize?> = fanout.sessionSize
 
     /** Why [output] ended; null while the observer is live. */
     val endReason: StateFlow<SessionObserverEnd?> = endReasonFlow
 
-    /** The size this observer last reported through [resize]; negotiation is the server's call. */
+    /** The last report by this observer, which can differ from the effective session size. */
     val reportedSize: StateFlow<TerminalSize?> = reportedSizeFlow
 
     /**
@@ -81,16 +81,24 @@ internal class SessionObserver internal constructor(
      */
     suspend fun write(bytes: ByteArray) = fanout.writeInput(bytes)
 
-    /**
-     * Reports this observer's terminal size. Recorded only — the session keeps running
-     * at [sessionSize] until a later negotiation policy says otherwise.
-     */
+    private val viewports get() = (fanout.transport as? ObservableTransport)?.viewports
+
+    /** Only a web terminal with session access participates. Passive readers do not. */
+    fun registerBrowser() {
+        viewports?.attach(this)
+    }
+
+    /** Keep the latest report even while the phone or multiple browsers are visible. */
     fun resize(size: TerminalSize) {
         reportedSizeFlow.value = size
+        viewports?.reported(this)
     }
 
     /** Detaches the observer; its buffered output still drains before [output] completes. */
-    fun close() = fanout.detach(this)
+    fun close() {
+        fanout.detach(this)
+        viewports?.release(this)
+    }
 
     /** Marks the observer ended and closes its channel; buffered bytes still drain first. */
     internal fun endLocked(reason: SessionObserverEnd) {
@@ -314,6 +322,9 @@ internal class SessionFanout(internal val transport: TerminalTransport) {
  * this and observers cannot attach to them.
  */
 internal interface ObservableTransport : TerminalTransport {
+    /** Only transports shared with the web terminal need to select between surfaces. */
+    val viewports: TerminalViewports? get() = null
+
     /** Attaches an observer: snapshot of the retained output, then the live stream. */
     fun attachObserver(): SessionObserver
 

@@ -100,8 +100,10 @@ private suspend fun handleClientText(text: String, observer: RemoteTerminalObser
             if (bytes.isNotEmpty()) observer.write(bytes)
         }
         "resize" -> {
-            val columns = json.optInt("columns", -1)
-            val rows = json.optInt("rows", -1)
+            // optInt coerces strings, fractions and overflowing longs into usable dimensions.
+            // A bad measurement must not overwrite the last valid grid.
+            val columns = json.opt("columns") as? Int ?: return
+            val rows = json.opt("rows") as? Int ?: return
             if (columns in 1..MAX_TERMINAL_DIMENSION && rows in 1..MAX_TERMINAL_DIMENSION) {
                 observer.resize(RemoteTerminalSize(columns, rows))
             }

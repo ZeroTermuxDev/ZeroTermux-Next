@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 
 /**
@@ -96,7 +97,9 @@ internal class AppRemoteBackend(
     ) : RemoteTerminalObserver {
         override val snapshot: ByteArray get() = observer.snapshot
         override val snapshotComplete: Boolean get() = observer.snapshotComplete
-        override val output get() = observer.output
+        // HTTP creates the observer before writing the upgrade response. Count only a
+        // socket that actually starts the terminal stream, not an abandoned handshake.
+        override val output = observer.output.onStart { observer.registerBrowser() }
         override val exitStatus get() = observer.exitStatus
 
         override val endReason: StateFlow<RemoteObserverEnd?> = observer.endReason

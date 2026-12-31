@@ -35,6 +35,7 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,17 +93,21 @@ class RemoteHttpRouteTest {
 
     private class FakeTerminalObserver : RemoteTerminalObserver {
         val closed = CountDownLatch(1)
+        private val detached = CompletableDeferred<Unit>()
+        val sizes = mutableListOf<RemoteTerminalSize>()
         override val snapshot: ByteArray = ByteArray(0)
         override val snapshotComplete: Boolean = true
-        override val output: Flow<ByteArray> = flow {
-            awaitCancellation()
-        }
+        override val output: Flow<ByteArray> = flow { detached.await() }
         override val exitStatus: StateFlow<Int?> = MutableStateFlow(null)
         override val endReason: StateFlow<RemoteObserverEnd?> = MutableStateFlow(null)
         override val sessionSize: StateFlow<RemoteTerminalSize?> = MutableStateFlow(null)
         override suspend fun write(bytes: ByteArray) = Unit
-        override fun resize(size: RemoteTerminalSize) = Unit
+        override fun resize(size: RemoteTerminalSize) {
+            sizes.add(size)
+        }
+
         override fun close() {
+            detached.complete(Unit)
             closed.countDown()
         }
     }
@@ -449,6 +454,50 @@ class RemoteHttpRouteTest {
         } finally {
             collector.cancel()
         }
+    }
+
+    @Test
+    fun upgradedTerminalForwardsValidReportsUntilTheClientLeaves() = runBlocking {
+        val store = pairedStore(
+            AccessPermission(zones = mapOf(AccessZone.Sessions to AccessLevel.Operate)),
+        )
+        val observer = FakeTerminalObserver()
+        val session = RemoteSession(10L, 1L, 1, "/", null, null, 0L, null, null)
+        val route = route(store = store, backend = FakeBackend(listOf(session), mapOf(10L to observer)))
+        val reply = route.route(upgradeHead("https://192.168.1.5:8443", "pair-credential")) { ByteArray(0) }
+        assertTrue(reply is HttpReply.Upgrade)
+
+        // Small, masked text frames, followed by EOF. The final valid report proves
+        // that an out-of-range measurement does not terminate the session.
+        val frames = java.io.ByteArrayOutputStream()
+        fun report(columns: Any, rows: Any) {
+            val text = """{"type":"resize","columns":$columns,"rows":$rows}""".toByteArray()
+            val mask = byteArrayOf(3, 1, 4, 1)
+            frames.write(0x81)
+            frames.write(0x80 or text.size)
+            frames.write(mask)
+            text.forEachIndexed { i, b -> frames.write(b.toInt() xor mask[i % 4].toInt()) }
+        }
+        report(120, 42)
+        report(0, 41)
+        report(80, 1001)
+        report(-1, 18)
+        report(25.9, 18)
+        report(4_294_967_297L, 41)
+        report("\"99\"", 22)
+        report(1, 1000)
+        report(1000, 1)
+        val ws = WebSocketSession(frames.toByteArray().inputStream(), java.io.ByteArrayOutputStream())
+        withTimeout(3_000) { (reply as HttpReply.Upgrade).session(ws) }
+        assertEquals(
+            listOf(
+                RemoteTerminalSize(120, 42),
+                RemoteTerminalSize(1, 1000),
+                RemoteTerminalSize(1000, 1),
+            ),
+            observer.sizes,
+        )
+        assertEquals(0L, observer.closed.count)
     }
 
     @Test

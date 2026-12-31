@@ -46,6 +46,7 @@ function socketTransport(sessionKey, handlers) {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
   };
   ws.addEventListener("message", (event) => {
+    if (closed) return;
     if (typeof event.data === "string") {
       let frame;
       try {
@@ -63,7 +64,7 @@ function socketTransport(sessionKey, handlers) {
   ws.addEventListener("close", (event) => {
     if (!closed) handlers.onClose?.(event);
   });
-  ws.addEventListener("error", () => handlers.onError?.());
+  ws.addEventListener("error", () => { if (!closed) handlers.onError?.(); });
   return {
     sendInput: (text) => send({ type: "input", data: encodeInput(text) }),
     resize: (columns, rows) => send({ type: "resize", columns, rows }),
@@ -463,6 +464,9 @@ async function openSessionSwitcher(params) {
 
 function terminalPage(params) {
   const sessionKey = params.key;
+  // Server events refresh the title and actions. Replacing the canvas on each
+  // refresh would leave the old socket alive and simulate a second browser.
+  let page = null;
   return mountPage(async () => {
     const b = backend();
     const sessions = await b.listSessions();
@@ -488,7 +492,8 @@ function terminalPage(params) {
     setTopbarTitle(title);
     setTopbarActions(buildTopbarActions(params, session));
     renderShell();
-    return buildTerminalDom({ session, env, host, params });
+    page ??= buildTerminalDom({ session, env, host, params });
+    return page;
   });
 }
 
@@ -630,7 +635,7 @@ const wakeLock = (() => {
 let lastTerm = null;
 let lastTransport = null;
 
-function buildTerminalDom({ session, env, host, params }) {
+function buildTerminalDom(context) {
   const page = h("div", { class: "zt-page zt-terminal-page" });
   const termHost = h("div", { class: "zt-terminal-host" });
   const statusStrip = h("div", { class: "zt-term-status" });
@@ -638,7 +643,9 @@ function buildTerminalDom({ session, env, host, params }) {
   const keysRow = h("div", { class: "zt-extra-keys" });
   page.append(termHost, statusStrip, sshStrip, keysRow);
 
-  requestAnimationFrame(() => attachTerminal(termHost, statusStrip, sshStrip, keysRow, { session, env, host, params }));
+  requestAnimationFrame(() => {
+    if (termHost.isConnected) attachTerminal(termHost, statusStrip, sshStrip, keysRow, context);
+  });
   return page;
 }
 
@@ -707,6 +714,7 @@ function attachTerminal(termHost, statusStrip, sshStrip, keysRow, { session, env
     onAttached() {
       reconnectAttempts = 0;
       setStatus("");
+      fitAndResize(transportRef.current);
     },
     onExit(status) {
       term.write(`\r\n\x1b[90m[${t("process_exited", status ?? "?")}]\x1b[0m\r\n`);
@@ -733,10 +741,6 @@ function attachTerminal(termHost, statusStrip, sshStrip, keysRow, { session, env
       scheduleReconnect();
     },
   };
-  if (!isMock) {
-    // socketTransport was constructed with an empty handlers bag; rebind by
-    // recreating is wasteful — instead the transport accepts handlers late.
-  }
 
   function reconnectButton() {
     return textButton(t("ssh_reconnect"), () => {
@@ -778,12 +782,17 @@ function attachTerminal(termHost, statusStrip, sshStrip, keysRow, { session, env
   // input
   term.onData((data) => transportRef.current?.sendInput(data));
 
-  // sizing
+  // The server selects the shared size. A hidden or rotating viewport can
+  // reach FitAddon's floor of two columns or one row. Keep the last usable
+  // grid until the next measurement rather than reporting that placeholder.
   function fitAndResize(tr) {
     try {
+      const size = fit.proposeDimensions();
+      if (!size || !Number.isInteger(size.cols) || !Number.isInteger(size.rows)
+          || size.cols <= 2 || size.rows <= 1 || size.cols > 1000 || size.rows > 1000) return;
       fit.fit();
     } catch (_) {
-      // hidden container — retry on next resize
+      return;
     }
     tr?.resize?.(term.cols, term.rows);
   }

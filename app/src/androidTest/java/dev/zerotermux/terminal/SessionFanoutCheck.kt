@@ -37,6 +37,7 @@ object SessionFanoutCheck {
     fun run() {
         checkSnapshotRestore()
         checkPtySession()
+        checkWebViewport()
     }
 
     // region snapshot + live through a real emulator -------------------------
@@ -241,6 +242,61 @@ object SessionFanoutCheck {
         }
         check(observer.endReason.value == SessionObserverEnd.SessionEnded) {
             "pty observer missed the session end: ${observer.endReason.value}"
+        }
+    }
+
+    /** Ask the program itself, so an updated size flow alone cannot make the check pass. */
+    private fun checkWebViewport() = runBlocking {
+        val spec = LaunchSpec(
+            executable = "/system/bin/sh",
+            arguments = listOf("-c", "while read tag; do echo \"\$tag \$(stty size)\"; done"),
+            environment = mapOf("TERM" to "xterm-256color"),
+            workingDirectory = "/",
+        )
+        val phone = TerminalSize(40, 26, 720, 936)
+        val pty = PtyProcess.start(spec, phone)
+        val reader = pty.attachObserver()
+        val client = pty.attachObserver()
+        val other = pty.attachObserver()
+        val live = StringBuffer()
+        val job = launch { reader.output.collect { live.append(it.toString(Charsets.US_ASCII)) } }
+        suspend fun expect(tag: String, size: TerminalSize) {
+            reader.write("$tag\n".toByteArray())
+            awaitValue(10_000) {
+                live.toString().lineSequence().any { it == "$tag ${size.rows} ${size.columns}" }
+            }
+        }
+        try {
+            val visible = pty.viewports.showLocal()
+            pty.resize(phone)
+            val wide = TerminalSize(120, 42)
+            client.registerBrowser()
+            client.resize(wide)
+            expect("phone", phone)
+            visible.close()
+            expect("browser", wide)
+            val narrow = TerminalSize(44, 68)
+            client.resize(narrow)
+            expect("resized", narrow)
+            other.registerBrowser()
+            other.resize(TerminalSize(92, 32))
+            client.resize(wide)
+            expect("frozen", narrow)
+            other.close()
+            expect("remaining", wide)
+            pty.viewports.showLocal().use {
+                client.resize(narrow)
+                expect("back", phone)
+            }
+            expect("away", narrow)
+            client.close()
+            expect("last", phone)
+        } finally {
+            job.cancel()
+            reader.close()
+            other.close()
+            client.close()
+            pty.close()
         }
     }
 

@@ -48,16 +48,13 @@ internal interface RemoteTerminalObserver {
     /** Why [output] ended; null while the observer is live. */
     val endReason: StateFlow<RemoteObserverEnd?>
 
-    /** The size the session currently runs at — today the app surface's report. */
+    /** The effective size of the shared terminal, including changes from other clients. */
     val sessionSize: StateFlow<RemoteTerminalSize?>
 
     /** Sends bytes to the program through the session's one ordered write path. */
     suspend fun write(bytes: ByteArray)
 
-    /**
-     * Reports this observer's terminal size. Recorded only for now — the session keeps
-     * running at [sessionSize] until the size-negotiation policy lands with the server.
-     */
+    /** Reports the browser grid. A sole browser drives the pty while the phone is away. */
     fun resize(size: RemoteTerminalSize)
 
     /** Detaches the observer; its buffered output still drains before [output] completes. */
