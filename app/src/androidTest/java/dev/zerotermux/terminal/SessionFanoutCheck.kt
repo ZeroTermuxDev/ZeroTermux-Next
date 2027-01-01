@@ -86,7 +86,7 @@ object SessionFanoutCheck {
             append("\u001b[?1049l")
             append("\u001bc") // RIS: the journal may now drop everything before this point
             append("after reset\r\n")
-            append("\u001b[33mrecolored\u001b[0m\r\n")
+            append("\u001b[33m$LAST_LINE\u001b[0m\r\n")
         }.toByteArray(Charsets.UTF_8)
 
         // Publish in chunks that split escape sequences and the 界 character — the
@@ -130,13 +130,8 @@ object SessionFanoutCheck {
                 replayed.writeInput(observer.snapshot)
                 live.forEach { replayed.writeInput(it) }
 
-                val expected = awaitStable(reference)
-                val actual = awaitStable(replayed)
-                // An emulator that never processed input keeps the empty(0,0)
-                // snapshot; comparing two of those would pass vacuously.
-                check(expected.lines.isNotEmpty() && actual.lines.isNotEmpty()) {
-                    "emulator snapshots are empty — input never reached the emulators"
-                }
+                val expected = completeSnapshot(reference, "reference")
+                val actual = completeSnapshot(replayed, "observer")
                 val want = signature(expected)
                 val got = signature(actual)
                 check(want == got) {
@@ -158,23 +153,16 @@ object SessionFanoutCheck {
             initialCols = COLS,
         )
 
-    /** Waits until the emulator's snapshot stops changing — all posted input was processed. */
-    private fun awaitStable(emulator: TerminalEmulator): TerminalSnapshot {
+    // Input is synchronous but snapshot publication is scheduled. An unchanged
+    // sequence number can mean the snapshot worker has not run yet.
+    private fun completeSnapshot(emulator: TerminalEmulator, label: String): TerminalSnapshot {
         val impl = emulator as TerminalEmulatorImpl
-        val deadline = System.currentTimeMillis() + 10_000
-        var last = -1L
-        var stable = 0
-        while (System.currentTimeMillis() < deadline) {
-            val snap = impl.snapshot.value
-            if (snap.sequenceNumber == last) {
-                if (++stable >= 3) return snap
-            } else {
-                stable = 0
-                last = snap.sequenceNumber
-            }
-            Thread.sleep(50)
+        impl.processPendingUpdates()
+        val snapshot = impl.snapshot.value
+        check(snapshot.lines.any { it.text.trimEnd() == LAST_LINE }) {
+            "$label: missing final line after replay (sequence=${snapshot.sequenceNumber})"
         }
-        return impl.snapshot.value
+        return snapshot
     }
 
     /**
@@ -319,6 +307,7 @@ object SessionFanoutCheck {
 
     // endregion
 
+    private const val LAST_LINE = "recolored"
     private const val ROWS = 24
     private const val COLS = 80
 }
