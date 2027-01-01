@@ -60,6 +60,10 @@ internal class SocketListener(
     private val onConnectionError: (Throwable) -> Unit = { error ->
         Log.e(TAG, "connection failed", error)
     },
+    /** Where an address bind failure is reported; tests inject a recorder. */
+    private val onBindError: (InetAddress, Int, IOException) -> Unit = { address, port, error ->
+        Log.w(TAG, "bind failed for ${address.hostAddress}:$port", error)
+    },
     /** Head+body budget per request; tests shrink it to watch stalled reads die. */
     private val requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
     private val sseKeepaliveMs: Long = SSE_KEEPALIVE_MS,
@@ -110,7 +114,9 @@ internal class SocketListener(
                     listening[address] = Listening(server, acceptLoop(server, sslContext))
                 } catch (e: IOException) {
                     // One refused address does not sink the rest; the runtime reports
-                    // which addresses actually bound.
+                    // which addresses actually bound. Keep the cause in logcat so a
+                    // B/S listener that fails to come online can be diagnosed.
+                    onBindError(address, port, e)
                 }
             }
             if (listening.isEmpty()) {

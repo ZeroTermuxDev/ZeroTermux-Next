@@ -1,5 +1,6 @@
 package dev.zerotermux.server.data
 
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -104,6 +105,25 @@ class SocketListenerTest {
 
         val ok = exchange(port, "GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
         assertTrue("listener did not survive: ${ok.take(80)}", ok.startsWith("HTTP/1.1 200"))
+    }
+
+    @Test
+    fun bindFailureIsReportedWithAddressAndPort() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also(scopes::add)
+        val failures = java.util.concurrent.CopyOnWriteArrayList<Triple<InetAddress, Int, java.io.IOException>>()
+        val listener = SocketListener(
+            scope,
+            { _, _ -> HttpReply.Fixed(200, body = OK_BODY) },
+            onBindError = { address, port, error -> failures += Triple(address, port, error) },
+        ).also(listeners::add)
+        ServerSocket(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0)).use { blocker ->
+            val port = blocker.localPort
+            assertEquals(0, listener.bind(listOf(InetAddress.getByName("127.0.0.1")), port, null))
+            assertEquals(1, failures.size)
+            assertEquals("127.0.0.1", failures.single().first.hostAddress)
+            assertEquals(port, failures.single().second)
+            assertTrue(failures.single().third is BindException)
+        }
     }
 
     @Test
