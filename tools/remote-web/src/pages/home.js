@@ -314,7 +314,7 @@ function openAdd() {
       choices.sshHost
         ? actionRow({ label: t("add_ssh_host"), iconName: "ic_add", inPlace: true, onClick: () => { closeAllDialogs(); sshHostDialog(null); } })
         : null),
-    actions: [{ label: t("cancel"), onClick: () => false }],
+    actions: [{ label: t("cancel") }],
   });
 }
 

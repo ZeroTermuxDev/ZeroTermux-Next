@@ -360,7 +360,7 @@ function openAddKey() {
         inPlace: true,
         onClick: () => { closeAllDialogs(); pickAndImportKeyFile(); },
       })),
-    actions: [{ label: t("cancel"), onClick: () => false }],
+    actions: [{ label: t("cancel") }],
   });
 }
 
