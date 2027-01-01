@@ -75,4 +75,17 @@ class ChrootNgProbeTest {
         val output = "verdict:\n  the seccomp line must read 'filter RET_ERRNO WORKS'\n"
         assertFalse(chrootNgProbeWorks(output))
     }
+
+    @Test
+    fun `x86 host with an ARM ABI is treated as native bridge`() {
+        assertTrue(isArmNativeBridgeOnX86(arrayOf("x86_64", "arm64-v8a")))
+        assertTrue(isArmNativeBridgeOnX86(arrayOf("x86", "armeabi-v7a")))
+    }
+
+    @Test
+    fun `native ARM host is not treated as native bridge`() {
+        assertFalse(isArmNativeBridgeOnX86(arrayOf("arm64-v8a")))
+        assertFalse(isArmNativeBridgeOnX86(arrayOf("armeabi-v7a", "armeabi")))
+        assertFalse(isArmNativeBridgeOnX86(arrayOf("x86_64")))
+    }
 }
