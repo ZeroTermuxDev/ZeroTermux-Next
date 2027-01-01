@@ -1,0 +1,146 @@
+Prevent finger selection from starting on empty terminal cells
+
+On touch devices, ignore long-press and double-tap selection starts on blank viewport cells. Keep trailing padding useful by snapping it to the row's last content cell, while leaving mouse selection unchanged.
+
+diff --git a/lib/src/main/java/org/connectbot/terminal/SelectionTouch.kt b/lib/src/main/java/org/connectbot/terminal/SelectionTouch.kt
+index e4c40ad..b16a089 100644
+--- a/lib/src/main/java/org/connectbot/terminal/SelectionTouch.kt
++++ b/lib/src/main/java/org/connectbot/terminal/SelectionTouch.kt
+@@ -94,6 +94,23 @@ internal fun selectionAutoScrollVelocity(y: Float, height: Float, edge: Float):
+     }
+ }
+ 
++/**
++ * Returns the cell a finger may use to start a selection.
++ *
++ * A phone terminal has a large amount of empty viewport below short output. Starting a
++ * selection there creates a handle over a cell that contains no text and makes the next
++ * attempt to select a command needlessly harder. Callers apply this only to finger gestures,
++ * so mouse selection keeps its desktop behavior. Trailing padding after real output follows
++ * the last content cell, which preserves the useful long-press-after-the-word case.
++ */
++internal fun selectableFingerColumn(cells: PackedCells, column: Int): Int? {
++    if (cells.isEmpty()) return null
++    val target = column.coerceIn(0, cells.lastIndex)
++    if (!cells.blank(target)) return target
++    val lastContent = cells.indices.lastOrNull { cells.width(it) != 0 && !cells.blank(it) } ?: return null
++    return lastContent.takeIf { target > it }
++}
++
+ internal fun magnifierSourceTopLeft(target: Offset, loupeSize: Float, scale: Float): Offset = target - Offset(loupeSize / (2f * scale), loupeSize / (2f * scale))
+ 
+ internal fun magnifiedCellBounds(target: Offset, cellWidth: Float, cellHeight: Float, sourceTopLeft: Offset, scale: Float): Rect {
+diff --git a/lib/src/main/java/org/connectbot/terminal/Terminal.kt b/lib/src/main/java/org/connectbot/terminal/Terminal.kt
+index 229cee1..f87d892 100644
+--- a/lib/src/main/java/org/connectbot/terminal/Terminal.kt
++++ b/lib/src/main/java/org/connectbot/terminal/Terminal.kt
+@@ -1328,6 +1328,20 @@ internal fun TerminalWithAccessibility(
+                                 val maxY = (snapshot.rows * baseCharHeight - minOf(0.5f, baseCharHeight / 2f)).coerceAtLeast(0f)
+                                 return Offset(point.x.coerceIn(0f, maxX), point.y.coerceIn(0f, maxY))
+                             }
++                            fun fingerSelectionStart(raw: Offset): Triple<Offset, Int, Int>? {
++                                val target = selectionPoint(raw)
++                                val row = (target.y / baseCharHeight).toInt().coerceIn(0, screenState.snapshot.rows - 1)
++                                val col = (target.x / baseCharWidth).toInt().coerceIn(0, screenState.snapshot.cols - 1)
++                                val selectedCol = if (isFinger) {
++                                    selectableFingerColumn(screenState.getVisibleLine(row).cells, col) ?: return null
++                                } else {
++                                    col
++                                }
++                                val snapped = if (selectedCol == col) target else target.copy(
++                                    x = (selectedCol + 0.5f) * baseCharWidth,
++                                )
++                                return Triple(snapped, row, selectedCol)
++                            }
+                             var autoScrollPointer = down.position
+                             var autoScrolled = false
+                             var onAutoScroll: (() -> Unit)? = null
+@@ -1395,20 +1409,21 @@ internal fun TerminalWithAccessibility(
+                             }
+ 
+                             if (gestureType == GestureType.Undetermined && isDoubleTap && !currentGestureMode && currentOnToggleChrome == null) {
+-                                gestureType = GestureType.Selection
+-                                val target = selectionPoint(down.position)
+-                                val tapCol = (target.x / baseCharWidth).toInt()
+-                                    .coerceIn(0, screenState.snapshot.cols - 1)
+-                                val tapRow = (target.y / baseCharHeight).toInt()
+-                                    .coerceIn(0, screenState.snapshot.rows - 1)
+-                                selectionManager.startSelection(tapRow, textPaint.logicalColumn(screenState, tapRow, tapCol, baseCharWidth), screenState.snapshot.cols, SelectionMode.WORD, screenState.snapshot, screenState.scrollbackPosition)
+-                                selectionManager.selectionRange?.let { releaseFilter.record(it, down.uptimeMillis) }
+-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+-                                showMagnifier = true
+-                                magnifierFingerPosition = down.position
+-                                magnifierTargetPosition = target
+-                                onAutoScroll = { if (selectionManager.isSelecting) selectAt(autoScrollPointer, android.os.SystemClock.uptimeMillis()) }
+-                                startAutoScroll()
++                                val start = fingerSelectionStart(down.position)
++                                if (start == null) {
++                                    gestureType = GestureType.Claimed
++                                } else {
++                                    gestureType = GestureType.Selection
++                                    val (target, tapRow, tapCol) = start
++                                    selectionManager.startSelection(tapRow, textPaint.logicalColumn(screenState, tapRow, tapCol, baseCharWidth), screenState.snapshot.cols, SelectionMode.WORD, screenState.snapshot, screenState.scrollbackPosition)
++                                    selectionManager.selectionRange?.let { releaseFilter.record(it, down.uptimeMillis) }
++                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
++                                    showMagnifier = true
++                                    magnifierFingerPosition = down.position
++                                    magnifierTargetPosition = target
++                                    onAutoScroll = { if (selectionManager.isSelecting) selectAt(autoScrollPointer, android.os.SystemClock.uptimeMillis()) }
++                                    startAutoScroll()
++                                }
+                                 tapTracker.lastTimestamp = 0L // prevent triple-tap double triggers
+                             }
+ 
+@@ -1564,14 +1579,15 @@ internal fun TerminalWithAccessibility(
+                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                             return@launch
+                                         }
++                                        // Start selection only on a cell containing text. On a phone,
++                                        // selecting a blank viewport cell creates a useless handle.
++                                        val start = fingerSelectionStart(down.position)
++                                        if (start == null) {
++                                            gestureType = GestureType.Claimed
++                                            return@launch
++                                        }
+                                         gestureType = GestureType.Selection
+-
+-                                        // Start selection
+-                                        val target = selectionPoint(down.position)
+-                                        val col = (target.x / baseCharWidth).toInt()
+-                                            .coerceIn(0, screenState.snapshot.cols - 1)
+-                                        val row = (target.y / baseCharHeight).toInt()
+-                                            .coerceIn(0, screenState.snapshot.rows - 1)
++                                        val (target, row, col) = start
+                                         selectionManager.startSelection(
+                                             row,
+                                             textPaint.logicalColumn(screenState, row, col, baseCharWidth),
+diff --git a/lib/src/test/java/org/connectbot/terminal/SelectionTouchTest.kt b/lib/src/test/java/org/connectbot/terminal/SelectionTouchTest.kt
+index 9d8087a..cf38966 100644
+--- a/lib/src/test/java/org/connectbot/terminal/SelectionTouchTest.kt
++++ b/lib/src/test/java/org/connectbot/terminal/SelectionTouchTest.kt
+@@ -17,11 +17,25 @@
+ package org.connectbot.terminal
+ 
+ import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
+ import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class SelectionTouchTest {
++    private fun cells(text: String, columns: Int = 8): PackedCells = PackedCells.from(
++        text.padEnd(columns).take(columns).map { char ->
++            TerminalLine.Cell(char, fgColor = Color.White, bgColor = Color.Black)
++        },
++    )
++
++    @Test fun fingerSelectionRejectsAnEmptyRowAndSnapsTrailingPaddingToText() {
++        assertEquals(null, selectableFingerColumn(cells("        "), 4))
++        assertEquals(4, selectableFingerColumn(cells("root    "), 7))
++        assertEquals(null, selectableFingerColumn(cells("  root  "), 0))
++        assertEquals(2, selectableFingerColumn(cells("  root  "), 2))
++    }
++
+     @Test fun selectionStartsUnderFingerAtEveryEdgeAndStaysThereWhileHeld() {
+         for (point in listOf(Offset(20f, 20f), Offset(380f, 20f), Offset(20f, 580f), Offset(380f, 580f))) {
+             val reach = SelectionEdgeReach(400f, 600f, 24f, 96f)
