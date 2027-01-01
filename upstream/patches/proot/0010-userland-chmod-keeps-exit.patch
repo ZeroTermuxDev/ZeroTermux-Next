@@ -1,0 +1,33 @@
+diff --git a/src/extension/fake_id0/fake_id0.c b/src/extension/fake_id0/fake_id0.c
+--- a/src/extension/fake_id0/fake_id0.c	2027-01-01 13:38:00.000000000 +0800
++++ b/src/extension/fake_id0/fake_id0.c	2027-01-01 13:38:00.000000000 +0800
+@@ -323,8 +323,10 @@
+  * handle_stat_syscall_enter().  */
+ #ifdef USERLAND
+ #define STAT_SYSEXIT	FILTER_SYSEXIT
++#define CHMOD_SYSEXIT	FILTER_SYSEXIT
+ #else
+ #define STAT_SYSEXIT	0
++#define CHMOD_SYSEXIT	0
+ #endif
+ 
+ /* List of syscalls handled by this extensions.  */
+@@ -349,14 +351,14 @@
+ 	{ PR_utimensat,		FILTER_SYSEXIT },
+ #endif
+ 	{ PR_capset,		FILTER_SYSEXIT },
+-	{ PR_chmod,		0 },
++	{ PR_chmod,		CHMOD_SYSEXIT },
+ 	{ PR_chown,		FILTER_SYSEXIT },
+ 	{ PR_chown32,		FILTER_SYSEXIT },
+ 	{ PR_chroot,		FILTER_SYSEXIT },
+ 	{ PR_execve,		FILTER_SYSEXIT },
+-	{ PR_fchmod,		0 },
+-	{ PR_fchmodat,		0 },
+-	{ PR_fchmodat2,		0 },
++	{ PR_fchmod,		CHMOD_SYSEXIT },
++	{ PR_fchmodat,		CHMOD_SYSEXIT },
++	{ PR_fchmodat2,		CHMOD_SYSEXIT },
+ 	{ PR_fchown,		0 },
+ 	{ PR_fchown32,		0 },
+ 	{ PR_fchownat,		0 },
