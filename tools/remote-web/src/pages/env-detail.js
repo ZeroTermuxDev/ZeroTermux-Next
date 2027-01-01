@@ -341,7 +341,7 @@ function sessionRow(s, env, isLast) {
   if (closeBtn) closeBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
     await confirmDialog({
-      title: t("close_session_confirm", t("session_number", s.number)),
+      title: t("close_session_confirm", s.number),
       body: s.runningProgram ? t("close_session_running", s.runningProgram) : null,
       confirmLabel: t("close_session"),
       danger: true,
