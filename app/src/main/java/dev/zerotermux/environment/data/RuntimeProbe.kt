@@ -1,6 +1,7 @@
 package dev.zerotermux.environment.data
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import dev.zerotermux.environment.SuDiagnostics
 import dev.zerotermux.environment.SuStep
@@ -216,6 +217,15 @@ internal class RuntimeProbe(context: Context) {
 
     /** `libchrootng.so --probe`: exit 0 and a WORKS seccomp filter mean the in-process tier runs. */
     private suspend fun probeChrootNg(): RuntimeSupport {
+        if (isArmNativeBridgeOnX86(Build.SUPPORTED_ABIS)) {
+            // chroot-ng is an AArch64 in-process runtime.  Android's ARM translation can
+            // launch its probe, but the probe's seccomp/execmem path aborts inside the
+            // translator.  Avoid creating a crash record and report the capability as
+            // unavailable on this translated device.  Native AArch64 devices still use the
+            // real probe below.
+            Log.i(TAG, "chroot-ng probe skipped on x86 with ARM native bridge")
+            return RuntimeSupport.DeviceUnsupported
+        }
         val binary = File(nativeLibraryDir, "libchrootng.so")
         if (!binary.isFile) return RuntimeSupport.DeviceUnsupported
         val result = withContext(Dispatchers.IO) {
@@ -420,6 +430,13 @@ internal fun chrootNgProbeWorks(output: String): Boolean =
         val trimmed = line.trimStart()
         trimmed.startsWith("filter") && trimmed.contains("WORKS")
     }
+
+/** True when an x86 Android runtime is offering ARM ABIs through a native bridge. */
+internal fun isArmNativeBridgeOnX86(abis: Array<String>): Boolean {
+    val hostIsX86 = abis.firstOrNull() == "x86" || abis.firstOrNull() == "x86_64"
+    val offersArm = abis.any { it == "armeabi-v7a" || it == "arm64-v8a" }
+    return hostIsX86 && offersArm
+}
 
 /**
  * Resolves chroot availability from ruri presence, live PATH su discovery, root access state
