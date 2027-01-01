@@ -209,21 +209,68 @@ export function unreadableNotice({ title, body, onReport } = {}) {
     onReport ? textButton(t("problem_report_entry"), onReport, { tone: "muted" }) : null);
 }
 
+const FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "[href]",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]:not([tabindex=\"-1\"])",
+].join(",");
+
+function focusable(scope) {
+  return [...scope.querySelectorAll(FOCUSABLE_SELECTOR)].filter((node) => !node.hidden);
+}
+
+function trapTab(event, scope) {
+  if (event.key !== "Tab") return;
+  const items = focusable(scope);
+  if (!items.length) {
+    event.preventDefault();
+    scope.focus();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!scope.contains(document.activeElement)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  } else if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function focusInitial(scope) {
+  (focusable(scope)[0] ?? scope).focus();
+}
+
+function restoreFocus(element) {
+  if (element?.isConnected && typeof element.focus === "function") element.focus();
+}
+
 /** Modal dialog; resolves when closed. */
 export function dialog({ title, body, actions = [], wide = false, onClose } = {}) {
   const region = document.getElementById("dialogRegion");
   if (!region) return Promise.resolve();
   return new Promise((resolve) => {
     let closed = false;
+    const previousFocus = document.activeElement;
+    let dialogElement;
     const close = () => {
       if (closed) return;
       closed = true;
       document.removeEventListener("keydown", onKey);
       leave(backdrop);
+      restoreFocus(previousFocus);
       resolve();
     };
     const onKey = (event) => {
       if (event.key === "Escape") close();
+      else if (dialogElement) trapTab(event, dialogElement);
     };
     const actionButtons = actions.map((a) => {
       const btn = h("button", {
@@ -237,23 +284,23 @@ export function dialog({ title, body, actions = [], wide = false, onClose } = {}
       });
       return btn;
     });
-    const backdrop = h("div", { class: "dialog-backdrop", role: "presentation" },
-      h("div", {
-        class: `dialog zt-dialog ${wide ? "is-wide" : ""}`,
-        role: "dialog",
-        tabindex: -1,
-        attrs: { "aria-modal": "true", "aria-label": title ?? "" },
-      },
-        title ? h("div", { class: "dialog-heading" }, h("h2", { text: title })) : null,
-        typeof body === "function" ? body(close) : h("div", { class: "zt-dialog-body" }, body),
-        h("div", { class: "dialog-actions" }, actionButtons)));
+    dialogElement = h("div", {
+      class: `dialog zt-dialog ${wide ? "is-wide" : ""}`,
+      role: "dialog",
+      tabindex: -1,
+      attrs: { "aria-modal": "true", "aria-label": title ?? "" },
+    },
+      title ? h("div", { class: "dialog-heading" }, h("h2", { text: title })) : null,
+      typeof body === "function" ? body(close) : h("div", { class: "zt-dialog-body" }, body),
+      h("div", { class: "dialog-actions" }, actionButtons));
+    const backdrop = h("div", { class: "dialog-backdrop", role: "presentation" }, dialogElement);
     backdrop.addEventListener("click", (event) => {
       if (event.target === backdrop) close();
     });
     document.addEventListener("keydown", onKey);
     region.append(backdrop);
     // A field takes focus; otherwise the dialog itself does, so Tab starts inside it.
-    (backdrop.querySelector("input, textarea, select") ?? backdrop.querySelector(".dialog"))?.focus();
+    focusInitial(dialogElement);
   });
 }
 
@@ -290,38 +337,49 @@ export function sheet({ title, body, actions = [] } = {}) {
   if (!region) return Promise.resolve();
   return new Promise((resolve) => {
     let closed = false;
+    const previousFocus = document.activeElement;
+    let sheetElement;
     const close = () => {
       if (closed) return;
       closed = true;
+      document.removeEventListener("keydown", onKey);
       leave(backdrop);
+      restoreFocus(previousFocus);
       resolve();
     };
-    const backdrop = h("div", { class: "zt-sheet-backdrop", role: "presentation" },
-      h("div", {
-        class: "zt-sheet",
-        role: "dialog",
-        attrs: { "aria-modal": "true", "aria-label": title ?? "" },
-      },
-        h("div", { class: "zt-sheet-grip" }),
-        title ? h("h2", { class: "zt-sheet-title", text: title }) : null,
-        typeof body === "function" ? body(close) : body,
-        actions.length
-          ? h("div", { class: "zt-sheet-actions" }, actions.map((a) => {
-              const btn = h("button", {
-                class: `button ${a.primary ? "button-primary" : a.danger ? "button-danger" : ""}`,
-                type: "button",
-              }, a.label);
-              btn.addEventListener("click", () => {
-                const result = a.onClick?.();
-                if (result !== false) close();
-              });
-              return btn;
-            }))
-          : null));
+    const onKey = (event) => {
+      if (event.key === "Escape") close();
+      else if (sheetElement) trapTab(event, sheetElement);
+    };
+    sheetElement = h("div", {
+      class: "zt-sheet",
+      role: "dialog",
+      tabindex: -1,
+      attrs: { "aria-modal": "true", "aria-label": title ?? "" },
+    },
+      h("div", { class: "zt-sheet-grip" }),
+      title ? h("h2", { class: "zt-sheet-title" }, title) : null,
+      typeof body === "function" ? body(close) : body,
+      actions.length
+        ? h("div", { class: "zt-sheet-actions" }, actions.map((a) => {
+            const btn = h("button", {
+              class: `button ${a.primary ? "button-primary" : a.danger ? "button-danger" : ""}`,
+              type: "button",
+            }, a.label);
+            btn.addEventListener("click", () => {
+              const result = a.onClick?.();
+              if (result !== false) close();
+            });
+            return btn;
+          }))
+        : null);
+    const backdrop = h("div", { class: "zt-sheet-backdrop", role: "presentation" }, sheetElement);
     backdrop.addEventListener("click", (event) => {
       if (event.target === backdrop) close();
     });
+    document.addEventListener("keydown", onKey);
     region.append(backdrop);
+    focusInitial(sheetElement);
   });
 }
 
