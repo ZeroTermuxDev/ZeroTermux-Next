@@ -116,7 +116,9 @@ class SocketListenerTest {
             { _, _ -> HttpReply.Fixed(200, body = OK_BODY) },
             onBindError = { address, port, error -> failures += Triple(address, port, error) },
         ).also(listeners::add)
-        ServerSocket(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0)).use { blocker ->
+        ServerSocket().apply {
+            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))
+        }.use { blocker ->
             val port = blocker.localPort
             assertEquals(0, listener.bind(listOf(InetAddress.getByName("127.0.0.1")), port, null))
             assertEquals(1, failures.size)
