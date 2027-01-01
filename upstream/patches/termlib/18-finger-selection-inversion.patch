@@ -1,0 +1,64 @@
+diff --git a/lib/src/main/java/org/connectbot/terminal/TerminalInversion.kt b/lib/src/main/java/org/connectbot/terminal/TerminalInversion.kt
+index 6fbdbb6..d47950f 100644
+--- a/lib/src/main/java/org/connectbot/terminal/TerminalInversion.kt
++++ b/lib/src/main/java/org/connectbot/terminal/TerminalInversion.kt
+@@ -16,6 +16,17 @@ import androidx.compose.ui.graphics.toArgb
+ 
+ internal fun inverseSelection(background: Color, foreground: Color): Boolean = background == Color.Unspecified && foreground == Color.Unspecified
+ 
++/**
++ * Returns whether a cell belongs to the visual selection mask.
++ *
++ * The mask must cover every cell in the selected range, including trailing blank cells.
++ * Logical selection helpers remain content-aware so copied text keeps its existing trimming
++ * behavior.
++ */
++internal fun isCellSelectedForHighlight(selection: SelectionManager, row: Int, col: Int): Boolean {
++    if (selection.mode == SelectionMode.NONE) return false
++    return selection.selectionRange?.contains(row, col) == true
++}
+ /** A reusable pixel mask shared by the terminal, standalone rows, and magnifier. */
+ internal class TerminalInversion {
+     private val mask = Path()
+@@ -56,7 +67,7 @@ internal class TerminalInversion {
+             val col = shaped?.logicalColumn(visual) ?: visual
+             val width = cells.width(col)
+             if (width == 0) continue
+-            val selected = selection.isCellSelected(selectionRow, col, line) || (width == 2 && selection.isCellSelected(selectionRow, col + 1, line))
++            val selected = isCellSelectedForHighlight(selection, selectionRow, col) || (width == 2 && isCellSelectedForHighlight(selection, selectionRow, col + 1))
+             if (selected) {
+                 if (start < 0) start = visual
+                 end = visual + width
+diff --git a/lib/src/sharedTest/java/org/connectbot/terminal/TerminalInversionChecks.kt b/lib/src/sharedTest/java/org/connectbot/terminal/TerminalInversionChecks.kt
+index c2d587e..0867bfa 100644
+--- a/lib/src/sharedTest/java/org/connectbot/terminal/TerminalInversionChecks.kt
++++ b/lib/src/sharedTest/java/org/connectbot/terminal/TerminalInversionChecks.kt
+@@ -72,6 +72,28 @@ abstract class TerminalInversionChecks {
+         }
+     }
+ 
++    @Test
++    fun visualHighlightIncludesSelectedTrailingBlankCells() {
++        val source = TerminalLine(
++            0,
++            listOf(
++                TerminalLine.Cell('A', fgColor = Color.White, bgColor = Color.Black),
++                TerminalLine.Cell(' ', fgColor = Color.White, bgColor = Color.Black),
++                TerminalLine.Cell(' ', fgColor = Color.White, bgColor = Color.Black),
++            ),
++        )
++        val selection = SelectionManager().apply {
++            startSelection(0, 0, 3)
++            updateSelection(0, 2)
++        }
++
++        assertTrue(selection.isCellSelected(0, 0, source))
++        assertTrue(!selection.isCellSelected(0, 1, source))
++        assertTrue(!selection.isCellSelected(0, 2, source))
++        assertTrue(isCellSelectedForHighlight(selection, 0, 2))
++        assertTrue(!isCellSelectedForHighlight(selection, 0, 3))
++    }
++
+     @Test
+     fun selectionComplementsFinalPixelsIncludingAntialiasingAndReverseVideo() {
+         val original = render()
