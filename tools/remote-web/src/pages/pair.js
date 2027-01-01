@@ -4,7 +4,7 @@
 import { h } from "../ui.js";
 import { icon } from "../icons.js";
 import { t, tp } from "../i18n.js";
-import { store } from "../store.js";
+import { markPaired, store } from "../store.js";
 import { navigate } from "../router.js";
 
 export function pairPage(mount) {
@@ -48,9 +48,7 @@ export function pairPage(mount) {
     errorEl.textContent = "";
     try {
       const result = await store.backend.pair(code);
-      store.browser = result?.browser ?? null;
-      store.paired = true;
-      navigate("/environments", { replace: true });
+      if (markPaired(result?.browser)) navigate("/environments", { replace: true });
     } catch (error) {
       submit.disabled = false;
       const kind = error?.kind;
