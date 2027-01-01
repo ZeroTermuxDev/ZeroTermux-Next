@@ -323,16 +323,21 @@ async function newSession(env) {
 }
 
 function sessionRow(s, env, isLast) {
-  const row = h("div", { class: `zt-row zt-row-link ${isLast ? "is-last" : ""}`, role: "button", tabindex: 0, dataset: { termKey: s.key } },
+  const canOpen = can(backend(), "sessions", "operate");
+  const row = h("div", {
+    class: `zt-row ${canOpen ? "zt-row-link" : ""} ${isLast ? "is-last" : ""}`,
+    ...(canOpen ? { role: "button", tabindex: 0, dataset: { termKey: s.key } } : {}),
+  },
     h("span", { class: "zt-row-main" },
       h("span", { class: "zt-row-label", text: facts(t("session_number", s.number), relativeTime(s.lastActiveAt ?? s.openedAt)) }),
       h("span", { class: "zt-row-support zt-mono", text: s.directory ?? "" }),
       s.lastCommand ? h("span", { class: "zt-row-support zt-mono", text: `$ ${s.lastCommand}` }) : null),
     h("span", { class: "zt-row-trail" },
       s.runningProgram ? h("span", { class: "zt-badge neutral", text: s.runningProgram }) : null,
-      can(backend(), "sessions", "operate") && supports(backend(), "sessions/close")
+      canOpen && supports(backend(), "sessions/close")
         ? h("button", { class: "icon-button zt-row-close", type: "button", attrs: { "aria-label": t("close_session") } }, appIcon("ic_close"))
         : null));
+  if (!canOpen) return row;
   row.addEventListener("click", (e) => {
     if (e.target.closest(".zt-row-close")) return;
     navigate(`/terminal/${encodeURIComponent(s.key)}`);

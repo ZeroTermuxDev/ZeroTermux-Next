@@ -9,8 +9,8 @@ import "../styles/app.css";
 import { initI18n, t } from "./i18n.js";
 import { initTheme } from "./theme.js";
 import { initClock, store, wirePush } from "./store.js";
-import { initBackend } from "./backend.js";
-import { register, start, navigate } from "./router.js";
+import { initBackend, supports } from "./backend.js";
+import { register, start, navigate, currentRoute } from "./router.js";
 import { renderShell } from "./shell.js";
 import { runPageCleanups } from "./lifecycle.js";
 import { transition, named, within } from "./motion.js";
@@ -65,7 +65,7 @@ async function startPage() {
   view.replaceChildren(h("div", { class: "zt-page is-loading" }, h("span", { class: "zt-spinner is-large" })));
   let target = "/environments";
   try {
-    const settings = await store.backend.readSettings();
+    const settings = supports(store.backend, "settings/read") ? await store.backend.readSettings() : null;
     target = START_PAGES[settings?.startPage] ?? target;
   } catch (_) {
     // Settings may be unavailable on older transports; the default stands.
@@ -158,6 +158,8 @@ function paint(route) {
     return pairPage();
   }
   renderShell();
+  // A restricted browser can be redirected to its first permitted tab by the shell.
+  if (currentRoute() !== route) return;
   if (!route.page) {
     notFound(route.path);
     return;

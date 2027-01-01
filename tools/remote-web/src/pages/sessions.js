@@ -78,6 +78,8 @@ export function sessionsPage() {
 function view({ local, sshSessions, aiKeys, envById, hostById }) {
   const now = Date.now();
   const selecting = selection != null;
+  const canOpen = can(backend(), "sessions", "operate");
+  const rowAttrs = canOpen ? { role: "button", tabindex: 0 } : {};
 
   if (local.length === 0 && sshSessions.length === 0) {
     setTopbarTitle(null);
@@ -87,7 +89,9 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
       iconName: "ic_terminal",
       title: t("no_sessions"),
       message: t("no_sessions_body"),
-      action: textButton(t("back_to_environments"), () => navigate("/environments"), { tone: "primary" }),
+      action: can(backend(), "environments") || can(backend(), "ssh")
+        ? textButton(t("back_to_environments"), () => navigate("/environments"), { tone: "primary" })
+        : null,
     }));
   }
 
@@ -96,14 +100,14 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
   const children = [];
 
   const localRow = (s) => {
+    // sessions/list is already scoped. The parent environment or host may be private.
     const env = envById.get(s.environmentId);
-    if (!env) return null;
     const key = selKey(s);
     const selected = selecting ? selection.has(key) : null;
-    const name = facts(env.name, t("session_number", s.number));
+    const name = facts(env?.name ?? s.title, t("session_number", s.number));
     const row = h("div", {
       class: `zt-session-row ${selected === true ? "is-selected" : ""}`,
-      role: "button", tabindex: 0,
+      ...rowAttrs,
     });
     const mark = h("span", { class: "zt-select-space" });
     if (selected !== null) {
@@ -112,7 +116,7 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
       mark.setAttribute("aria-checked", String(selected));
     }
     row.append(
-      distributionIcon(env.distribution, { size: 40 }),
+      distributionIcon(env?.distribution, { size: 40 }),
       h("div", { class: "zt-env-row-main" },
         h("div", { class: "zt-env-row-name", text: name }),
         aiKeys.has(s.key) ? aiLine(s) : null,
@@ -121,7 +125,7 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
         h("div", { class: "zt-env-row-meta", text: relativeTime(s.lastActiveAt ?? s.openedAt, now) })),
       h("div", { class: "zt-env-row-trail" },
         selected === null ? closeButton(s) : mark));
-    bindRow(row, key, selected, () => navigate(`/terminal/${encodeURIComponent(s.key)}`));
+    if (canOpen) bindRow(row, key, selected, () => navigate(`/terminal/${encodeURIComponent(s.key)}`));
     return h("div", { class: "zt-session-row-wrap" }, row);
   };
 
@@ -132,7 +136,7 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
   for (const [heading, group] of groups) {
     if (!group.length) continue;
     children.push(groupHeading(heading));
-    children.push(h("div", { class: "zt-row-group" }, group.map(localRow).filter(Boolean)));
+    children.push(h("div", { class: "zt-row-group" }, group.map(localRow)));
   }
 
   if (sshSessions.length) {
@@ -141,13 +145,12 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
     children.push(sshGroup);
     for (const s of sshSessions) {
       const host = hostById.get(s.sshHostId);
-      if (!host) continue;
       const key = selKey(s);
       const selected = selecting ? selection.has(key) : null;
-      const name = facts(host.name || sshEndpoint(host), t("session_number", s.number));
+      const name = facts(host ? (host.name || sshEndpoint(host)) : s.title, t("session_number", s.number));
       const row = h("div", {
         class: `zt-session-row zt-ssh-session ${selected === true ? "is-selected" : ""}`,
-        role: "button", tabindex: 0,
+        ...rowAttrs,
       });
       const mark = h("span", { class: "zt-select-space" });
       if (selected !== null) {
@@ -156,14 +159,14 @@ function view({ local, sshSessions, aiKeys, envById, hostById }) {
         mark.setAttribute("aria-checked", String(selected));
       }
       row.append(
-        sshHostIcon(host, { size: 40 }),
+        sshHostIcon(host ?? {}, { size: 40 }),
         h("div", { class: "zt-env-row-main" },
           h("div", { class: "zt-env-row-name", text: name }),
-          h("div", { class: "zt-env-row-meta zt-mono", text: sshEndpoint(host) }),
+          host ? h("div", { class: "zt-env-row-meta zt-mono", text: sshEndpoint(host) }) : null,
           h("div", { class: "zt-env-row-meta", text: relativeTime(s.lastActiveAt ?? s.openedAt, now) })),
         h("div", { class: "zt-env-row-trail" },
           selected === null ? closeButton(s) : mark));
-      bindRow(row, key, selected, () => navigate(`/terminal/${encodeURIComponent(s.key)}`));
+      if (canOpen) bindRow(row, key, selected, () => navigate(`/terminal/${encodeURIComponent(s.key)}`));
       sshGroup.append(h("div", { class: "zt-session-row-wrap" }, row));
     }
   }
